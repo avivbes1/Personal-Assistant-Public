@@ -70,7 +70,7 @@ function generateDeliveryId() {
 function buildMessageRecord(msg, groupInfo = {}) {
   const policy = require('./policy');
   const ts = msg.timestamp != null ? Number(msg.timestamp) : null;
-  return {
+  const record = {
     kind: 'message',
     message_id: msg.id != null ? Number(msg.id) : null,
     stanza_id: msg.stanza_id || null,
@@ -89,6 +89,23 @@ function buildMessageRecord(msg, groupInfo = {}) {
     media_path: msg.media_path || null,
     media_type: msg.media_type || null,
   };
+  // F33: quoted-reply context — the message this forward is replying to.
+  // Only attached when a quote was captured at save time; omitted entirely
+  // (not null) when the message isn't a reply.
+  if (msg.quoted_context_json) {
+    try {
+      const q = JSON.parse(msg.quoted_context_json);
+      record.quoted = {
+        stanza_id: q.stanza_id != null ? q.stanza_id : null,
+        participant: q.participant != null ? q.participant : null,
+        participant_phone: q.participant_phone != null ? q.participant_phone : null,
+        body_preview: q.body_preview != null ? q.body_preview : null,
+        media_type: q.media_type != null ? q.media_type : null,
+        is_from_bot: q.is_from_bot != null ? q.is_from_bot : null,
+      };
+    } catch (_) { /* malformed JSON — leave the quoted block off */ }
+  }
+  return record;
 }
 
 /**

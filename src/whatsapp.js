@@ -85,6 +85,62 @@ module.exports._appendDMHistory = appendDMHistory; // exposed for voice-server
 // Immediately export so voice-server can call it before module.exports is set
 if (!global._appendDMHistory) global._appendDMHistory = appendDMHistory;
 
+// ── F33: quoted-reply context extraction ────────────────────────────────────
+// Build a JSON snapshot of the message a reply is quoting, from the raw Baileys
+// contextInfo (msg._contextInfo). Captured synchronously at save time so the
+// bridge envelope can show Instinct the thread a forward is answering. Returns
+// null when the message isn't a reply (or has no contextInfo). is_from_bot is
+// left null here — resolving it needs the async getQuotedMessage() path, too
+// expensive on the hot save path.
+function extractQuotedContext(msg) {
+  try {
+    if (!msg || !msg.hasQuotedMsg || !msg._contextInfo) return null;
+    const ci = msg._contextInfo;
+    const quoted = ci.quotedMessage || {};
+
+    // participant_phone: strip @c.us/@lid and keep digits. An @lid can't be
+    // resolved to a phone synchronously, so leave it null in that case.
+    let participantPhone = null;
+    if (ci.participant && typeof ci.participant === 'string') {
+      if (!ci.participant.includes('@lid')) {
+        const bare = ci.participant.split('@')[0] || '';
+        const digits = bare.replace(/\D/g, '');
+        participantPhone = digits || null;
+      }
+    }
+
+    // body_preview: first 200 chars of the quoted message text, trying the
+    // common text-bearing shapes in order.
+    const rawText =
+      quoted.conversation ||
+      (quoted.extendedTextMessage && quoted.extendedTextMessage.text) ||
+      (quoted.imageMessage && quoted.imageMessage.caption) ||
+      (quoted.videoMessage && quoted.videoMessage.caption) ||
+      (quoted.documentMessage && quoted.documentMessage.caption) ||
+      '';
+    const bodyPreview = rawText ? String(rawText).slice(0, 200) : null;
+
+    // media_type: which media key the quoted message carries (null for text).
+    let mediaType = null;
+    if (quoted.imageMessage) mediaType = 'image';
+    else if (quoted.videoMessage) mediaType = 'video';
+    else if (quoted.documentMessage) mediaType = 'document';
+    else if (quoted.audioMessage) mediaType = 'audio';
+    else if (quoted.stickerMessage) mediaType = 'sticker';
+
+    return JSON.stringify({
+      stanza_id: ci.stanzaId || null,
+      participant: ci.participant || null,
+      participant_phone: participantPhone,
+      body_preview: bodyPreview,
+      media_type: mediaType,
+      is_from_bot: null,
+    });
+  } catch (_) {
+    return null;
+  }
+}
+
 let client = null;
 let masterGroupId = null;
 let _backlogCutoffMs = 0; // messages older than this timestamp are considered backlog (set on reconnect)
@@ -572,7 +628,8 @@ async function handleGroupMessage(msg, { alreadySaved = false } = {}) {
     // Save to DB (skip if caller already saved to avoid duplicates)
     let messageId;
     if (!alreadySaved) {
-      messageId = saveMessage({ group_id: groupId, sender, body, timestamp: msg.timestamp * 1000, stanza_id: msg.id?.id, sender_phone: senderPhone, sender_lid: senderLid });
+      const quotedContextJson = extractQuotedContext(msg);
+      messageId = saveMessage({ group_id: groupId, sender, body, timestamp: msg.timestamp * 1000, stanza_id: msg.id?.id, sender_phone: senderPhone, sender_lid: senderLid, quoted_context_json: quotedContextJson });
       recordMessagePersisted();
     } else {
       // Update the already-saved row with the extracted body if we got real content
@@ -911,7 +968,8 @@ async function scanGroupHistory(chat, { saveDays = 7, parseDays = 1 } = {}) {
       }
 
       // Always save to DB for context
-      saveMessage({ group_id: groupId, sender, body, timestamp: msgTs, stanza_id: msg.id?.id, sender_phone: bfSenderPhone, sender_lid: bfSenderLid });
+      const bfQuotedContextJson = extractQuotedContext(msg);
+      saveMessage({ group_id: groupId, sender, body, timestamp: msgTs, stanza_id: msg.id?.id, sender_phone: bfSenderPhone, sender_lid: bfSenderLid, quoted_context_json: bfQuotedContextJson });
       recordMessagePersisted();
       saved++;
 

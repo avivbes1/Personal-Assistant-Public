@@ -704,6 +704,10 @@ function initDB() {
   try { db.exec('ALTER TABLE messages ADD COLUMN stanza_id TEXT'); } catch (_) {}
   try { db.exec('ALTER TABLE messages ADD COLUMN body_history TEXT'); } catch (_) {}
   try { db.exec('ALTER TABLE messages ADD COLUMN updated_at INTEGER'); } catch (_) {}
+  // F33: quoted-reply context captured at save time (stanza_id, participant,
+  // body_preview, media_type of the message being replied to) — carried into the
+  // bridge envelope so Instinct sees the thread a forward is answering.
+  try { db.exec('ALTER TABLE messages ADD COLUMN quoted_context_json TEXT'); } catch (_) {}
   // Non-unique index for edit lookups by (group_id, stanza_id). The legacy dedup
   // UNIQUE index on (group_id, timestamp, body) is intentionally left in place —
   // switching dedup to (group_id, stanza_id) waits until stanza_id is fully
@@ -1173,7 +1177,7 @@ function _bridgeEnqueueMessageById(messageId, eventType) {
     const bridgeConfig = require('./bridge/config');
     if (!bridgeConfig.enabled || !messageId) return;
     const row = getDB().prepare(
-      'SELECT id, group_id, sender, body, timestamp, stanza_id, media_path, media_type, sender_phone, sender_lid FROM messages WHERE id = ?'
+      'SELECT id, group_id, sender, body, timestamp, stanza_id, media_path, media_type, sender_phone, sender_lid, quoted_context_json FROM messages WHERE id = ?'
     ).get(messageId);
     if (!row) return;
     const policy = require('./bridge/policy');
@@ -1251,12 +1255,12 @@ function _bridgeLinkNoticeSources(notice) {
   return ids;
 }
 
-function saveMessage({ group_id, sender, body, timestamp, stanza_id, sender_phone, sender_lid }) {
+function saveMessage({ group_id, sender, body, timestamp, stanza_id, sender_phone, sender_lid, quoted_context_json }) {
   const ts = timestamp || Date.now();
   const stmt = getDB().prepare(
-    'INSERT OR IGNORE INTO messages (group_id, sender, body, timestamp, processed, stanza_id, sender_phone, sender_lid) VALUES (?, ?, ?, ?, 0, ?, ?, ?)'
+    'INSERT OR IGNORE INTO messages (group_id, sender, body, timestamp, processed, stanza_id, sender_phone, sender_lid, quoted_context_json) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?)'
   );
-  const result = stmt.run(group_id, sender, body, ts, stanza_id || null, sender_phone || null, sender_lid || null);
+  const result = stmt.run(group_id, sender, body, ts, stanza_id || null, sender_phone || null, sender_lid || null, quoted_context_json || null);
   if (result.changes > 0) {
     const newId = result.lastInsertRowid;
     _bridgeEnqueueMessageById(newId, 'message.created');
@@ -1315,7 +1319,7 @@ function updateMessageMedia(id, { media_type, media_path, media_status, media_er
       const createdEventId = `message.created:${id}:v1`;
       const { buildMessageRecord } = require('./bridge/envelope');
       const row = getDB().prepare(
-        'SELECT id, group_id, sender, body, timestamp, stanza_id, media_path, media_type, sender_phone, sender_lid FROM messages WHERE id = ?'
+        'SELECT id, group_id, sender, body, timestamp, stanza_id, media_path, media_type, sender_phone, sender_lid, quoted_context_json FROM messages WHERE id = ?'
       ).get(id);
       if (row) {
         const grp = getDB().prepare('SELECT name FROM groups WHERE id = ?').get(row.group_id);
