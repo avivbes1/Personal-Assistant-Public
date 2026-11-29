@@ -13,7 +13,7 @@
 const https = require('https');
 const { traceCall } = require('./llm-trace');
 
-const VISION_MODEL = 'claude-sonnet-4-5';
+const VISION_MODEL = 'claude-sonnet-5-5';
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB limit for vision
 const MAX_TEXT_CHARS = 2000;
 
