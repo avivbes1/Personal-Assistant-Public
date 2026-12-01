@@ -17,6 +17,7 @@ const {
   jidDecode,
   Browsers,
   fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   makeCacheableSignalKeyStore,
   isJidGroup,
   proto,
@@ -321,8 +322,16 @@ class BaileysClient extends EventEmitter {
 
     const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
 
-    const { version } = await fetchLatestBaileysVersion();
-    appLogger.info({ component: 'Baileys', waVersion: version.join('.') }, 'Using WA version');
+    let version;
+    try {
+      const result = await fetchLatestWaWebVersion();
+      version = result.version;
+      appLogger.info({ component: 'Baileys', waVersion: version.join('.'), source: 'WaWeb' }, 'Using WA version');
+    } catch (err) {
+      const result = await fetchLatestBaileysVersion();
+      version = result.version;
+      appLogger.warn({ component: 'Baileys', waVersion: version.join('.'), source: 'BaileysGH-fallback', err: err.message }, 'Using WA version (fallback)');
+    }
 
     this._sock = makeWASocket({
       version,
